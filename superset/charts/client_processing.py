@@ -26,7 +26,7 @@ In order to do that, we reproduce the post-processing in Python for these chart 
 
 import logging
 from io import StringIO
-from typing import Any, Optional, TYPE_CHECKING, Union
+from typing import Any, Callable, Optional, TYPE_CHECKING, Union
 
 import numpy as np
 import pandas as pd
@@ -48,6 +48,233 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+# Mapping from aggfunc name to the function that correctly computes
+# totals from already-aggregated cell values.  Aggfuncs *not* listed
+# here are "non-decomposable" and require re-aggregation from the
+# original pre-pivot data (see _compute_raw_subtotal).
+_DECOMPOSABLE_TOTAL_FUNC: dict[str, Callable[..., Any]] = {
+    "Sum": pd.Series.sum,
+    "Count": np.nansum,  # total count = sum of sub-counts, not count of cells
+    "Minimum": pd.Series.min,
+    "Maximum": pd.Series.max,
+    # Fraction aggfuncs: values are already fractions at total-computation
+    # time, so summing them is correct.
+    "Sum as Fraction of Total": pd.Series.sum,
+    "Sum as Fraction of Rows": pd.Series.sum,
+    "Sum as Fraction of Columns": pd.Series.sum,
+    "Count as Fraction of Total": pd.Series.sum,
+    "Count as Fraction of Rows": pd.Series.sum,
+    "Count as Fraction of Columns": pd.Series.sum,
+}
+
+
+def _parse_col_subgroup(
+    subgroup: tuple[Any, ...],
+    columns: list[str],
+    metrics: list[str],
+    combine_metrics: bool,
+) -> tuple[list[str], dict[str, Any]]:
+    """Map a column-MultiIndex subgroup to (selected_metrics, col_filters).
+
+    Without *combine_metrics* the column MultiIndex is laid out as
+    ``(metric, col_dim_0, col_dim_1, …)``.
+    With *combine_metrics* the layout is
+    ``(col_dim_0, col_dim_1, …, metric)``.
+    """
+    selected_metrics = list(metrics)
+    col_filters: dict[str, Any] = {}
+
+    if combine_metrics:
+        for i, val in enumerate(subgroup):
+            if i < len(columns):
+                col_filters[columns[i]] = val
+            else:
+                # metric name (last position)
+                selected_metrics = [val]
+    else:
+        for i, val in enumerate(subgroup):
+            if i == 0:
+                selected_metrics = [val]
+            elif i - 1 < len(columns):
+                col_filters[columns[i - 1]] = val
+
+    return selected_metrics, col_filters
+
+
+def _compute_raw_row_subtotal(
+    original_df: pd.DataFrame,
+    rows: list[str],
+    metrics: list[str],
+    aggfunc_name: str,
+    selected_metrics: list[str],
+    col_filters: dict[str, Any],
+    target_index: pd.Index,
+) -> pd.Series:
+    """Compute a row total/subtotal by re-aggregating from pre-pivot data.
+
+    For non-decomposable aggregation functions the total cannot be derived
+    from already-aggregated cell values; it must be recomputed from the
+    original (pre-pivot) data.
+    """
+    aggfunc = pivot_v2_aggfunc_map[aggfunc_name]
+    df_f = original_df
+
+    # Apply column-dimension filters
+    for col_name, col_val in col_filters.items():
+        df_f = df_f[df_f[col_name] == col_val]
+
+    # Replace the NaN placeholder in metric columns so that the
+    # aggregation function sees proper NaN / numeric values.
+    df_f = df_f.copy()
+    for m in selected_metrics:
+        series = df_f[m].replace("SUPERSET_PANDAS_NAN", np.nan)
+        if aggfunc_name != "List Unique Values":
+            series = pd.to_numeric(series, errors="coerce")
+        df_f[m] = series
+
+    if len(selected_metrics) == 1:
+        metric = selected_metrics[0]
+        if rows:
+            result = df_f.groupby(rows, sort=False)[metric].agg(aggfunc)
+            # Align index types: groupby on a single key produces a
+            # plain Index, but the pivot table uses a MultiIndex.
+            if isinstance(target_index, pd.MultiIndex) and not isinstance(
+                result.index, pd.MultiIndex
+            ):
+                result.index = pd.MultiIndex.from_arrays([result.index])
+            return result.reindex(target_index)
+        val = aggfunc(df_f[metric])
+        return pd.Series(val, index=target_index)
+
+    # Multiple metrics – melt into a single value column
+    if rows:
+        melted = df_f[rows + selected_metrics].melt(
+            id_vars=rows, value_vars=selected_metrics, value_name="__val"
+        )
+        if aggfunc_name != "List Unique Values":
+            melted["__val"] = pd.to_numeric(melted["__val"], errors="coerce")
+        result = melted.groupby(rows, sort=False)["__val"].agg(aggfunc)
+        if isinstance(target_index, pd.MultiIndex) and not isinstance(
+            result.index, pd.MultiIndex
+        ):
+            result.index = pd.MultiIndex.from_arrays([result.index])
+        return result.reindex(target_index)
+
+    all_vals = pd.concat([df_f[m] for m in selected_metrics])
+    val = aggfunc(all_vals)
+    return pd.Series(val, index=target_index)
+
+
+def _prepare_raw_data(
+    original_df: pd.DataFrame,
+    rows: list[str],
+    metrics: list[str],
+    aggfunc_name: str,
+    row_subgroup: tuple[Any, ...],
+) -> pd.DataFrame:
+    """Filter and clean raw data for re-aggregation."""
+    df_f = original_df.copy()
+    for i, val in enumerate(row_subgroup):
+        if i < len(rows):
+            df_f = df_f[df_f[rows[i]] == val]
+    for m in metrics:
+        series = df_f[m].replace("SUPERSET_PANDAS_NAN", np.nan)
+        if aggfunc_name != "List Unique Values":
+            series = pd.to_numeric(series, errors="coerce")
+        df_f[m] = series
+    return df_f
+
+
+def _fill_total_columns(
+    result: pd.Series,
+    df_f: pd.DataFrame,
+    pivoted_columns: pd.Index,
+    original_pivot_cols: set[Any],
+    metrics: list[str],
+    aggfunc: Callable[..., Any],
+    combine_metrics: bool,
+) -> pd.Series:
+    """Fill in values for total columns inserted during row-total computation."""
+    for col in pivoted_columns:
+        if col in original_pivot_cols or not isinstance(col, tuple):
+            continue
+        metric_name_found: str | None = None
+        if combine_metrics:
+            for elem in reversed(col):
+                if elem in metrics:
+                    metric_name_found = elem
+                    break
+        elif col[0] in metrics:
+            metric_name_found = col[0]
+
+        if metric_name_found:
+            vals = df_f[metric_name_found].dropna()
+            result[col] = aggfunc(vals) if len(vals) > 0 else np.nan
+        else:
+            all_vals = pd.concat([df_f[m].dropna() for m in metrics])
+            result[col] = aggfunc(all_vals) if len(all_vals) > 0 else np.nan
+    return result
+
+
+def _compute_raw_col_subtotal(
+    original_df: pd.DataFrame,
+    rows: list[str],
+    columns: list[str],
+    metrics: list[str],
+    aggfunc_name: str,
+    row_subgroup: tuple[Any, ...],
+    pivoted_columns: pd.Index,
+    original_pivot_cols: set[Any],
+    combine_metrics: bool,
+) -> pd.Series:
+    """Compute a column total/subtotal by re-aggregating from pre-pivot data."""
+    aggfunc = pivot_v2_aggfunc_map[aggfunc_name]
+    df_f = _prepare_raw_data(
+        original_df,
+        rows,
+        metrics,
+        aggfunc_name,
+        row_subgroup,
+    )
+
+    # Build a secondary pivot to get per-column aggregates from raw data.
+    # Stack all levels so the resulting Series MultiIndex matches the
+    # pivoted column tuples: (metric, col_dim_0, …).
+    if columns:
+        try:
+            secondary = df_f.pivot_table(
+                values=metrics,
+                columns=columns,
+                aggfunc=aggfunc,
+            )
+            if not secondary.empty:
+                secondary_series: pd.Series = secondary.stack(
+                    level=list(range(secondary.columns.nlevels)),
+                    dropna=False,
+                )
+            else:
+                secondary_series = pd.Series(dtype=float)
+        except Exception:  # pylint: disable=broad-except
+            secondary_series = pd.Series(dtype=float)
+    else:
+        secondary_series = df_f[metrics].agg(aggfunc)
+
+    if combine_metrics and isinstance(secondary_series.index, pd.MultiIndex):
+        new_order = [*range(1, secondary_series.index.nlevels), 0]
+        secondary_series.index = secondary_series.index.reorder_levels(new_order)
+
+    result = secondary_series.reindex(pivoted_columns)
+    return _fill_total_columns(
+        result,
+        df_f,
+        pivoted_columns,
+        original_pivot_cols,
+        metrics,
+        aggfunc,
+        combine_metrics,
+    )
 
 
 def get_column_key(label: tuple[str, ...], metrics: list[str]) -> tuple[Any, ...]:
@@ -91,6 +318,14 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
 
     # pivoting with null values will create an empty df
     df = df.fillna("SUPERSET_PANDAS_NAN")
+
+    # Save pre-pivot data for correct total/subtotal computation.
+    # Non-decomposable aggfuncs (Average, Count Unique, Median, …)
+    # cannot derive totals from already-aggregated cell values.
+    _needs_raw = (
+        show_rows_total or show_columns_total
+    ) and aggfunc not in _DECOMPOSABLE_TOTAL_FUNC
+    original_df: pd.DataFrame | None = df.copy() if _needs_raw else None
 
     # pivot data; we'll compute totals and subtotals later
     if rows or columns:
@@ -154,6 +389,12 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     if not isinstance(df.columns, pd.MultiIndex):
         df.columns = pd.MultiIndex.from_tuples([(str(i),) for i in df.columns])
 
+    # Capture original data columns before total columns are inserted,
+    # so column-total computation can distinguish them.
+    original_pivot_cols: set[Any] = (
+        set(df.columns.tolist()) if original_df is not None else set()
+    )
+
     if show_rows_total:
         # add subtotal for each group and overall total; we start from the
         # overall group, and iterate deeper into subgroups
@@ -174,7 +415,33 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
             subgroups = {group[:level] for group in groups}
             for subgroup in subgroups:
                 slice_ = df.columns.get_loc(subgroup)
-                subtotal = pivot_v2_aggfunc_map[aggfunc](df.iloc[:, slice_], axis=1)
+                if original_df is not None:
+                    # Non-decomposable aggfunc: recompute from raw data
+                    sel_metrics, col_f = _parse_col_subgroup(
+                        subgroup,
+                        columns,
+                        metrics,
+                        combine_metrics,
+                    )
+                    subtotal = _compute_raw_row_subtotal(
+                        original_df,
+                        rows,
+                        metrics,
+                        aggfunc,
+                        sel_metrics,
+                        col_f,
+                        df.index,
+                    )
+                elif aggfunc in _DECOMPOSABLE_TOTAL_FUNC:
+                    subtotal = _DECOMPOSABLE_TOTAL_FUNC[aggfunc](
+                        df.iloc[:, slice_],
+                        axis=1,
+                    )
+                else:
+                    subtotal = pivot_v2_aggfunc_map[aggfunc](
+                        df.iloc[:, slice_],
+                        axis=1,
+                    )
                 depth = df.columns.nlevels - len(subgroup) - 1
                 total = metric_name if level == 0 else __("Subtotal")
                 subtotal_name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
@@ -198,9 +465,28 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
                     )
                     raise
 
-                subtotal = pivot_v2_aggfunc_map[aggfunc](
-                    df.iloc[slice_, :].apply(pd.to_numeric, errors="coerce"), axis=0
-                )
+                if original_df is not None:
+                    subtotal = _compute_raw_col_subtotal(
+                        original_df,
+                        rows,
+                        columns,
+                        metrics,
+                        aggfunc,
+                        subgroup,
+                        df.columns,
+                        original_pivot_cols,
+                        combine_metrics,
+                    )
+                elif aggfunc in _DECOMPOSABLE_TOTAL_FUNC:
+                    subtotal = _DECOMPOSABLE_TOTAL_FUNC[aggfunc](
+                        df.iloc[slice_, :].apply(pd.to_numeric, errors="coerce"),
+                        axis=0,
+                    )
+                else:
+                    subtotal = pivot_v2_aggfunc_map[aggfunc](
+                        df.iloc[slice_, :].apply(pd.to_numeric, errors="coerce"),
+                        axis=0,
+                    )
                 depth = groups.nlevels - len(subgroup) - 1
                 total = metric_name if level == 0 else __("Subtotal")
                 subtotal.name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409

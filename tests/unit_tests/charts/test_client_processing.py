@@ -3054,3 +3054,167 @@ def test_apply_client_processing_csv_format_partial_config_decimal_only():
     assert lines[0] == "name,value", f"Expected comma-separated header, got: {lines[0]}"
     assert "foo" in lines[1]
     assert "bar" in lines[2]
+
+
+def test_pivot_df_average_row_totals():
+    """Regression: Average (non-additive) row totals must re-aggregate from
+    raw data instead of computing mean-of-means.
+    """
+    df = pd.DataFrame(
+        {
+            "region": ["East", "East", "East", "West", "West"],
+            "product": ["A", "A", "B", "A", "B"],
+            "AVG(price)": [10.0, 20.0, 30.0, 40.0, 50.0],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["product"],
+        columns=["region"],
+        metrics=["AVG(price)"],
+        aggfunc="Average",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=True,
+        show_columns_total=False,
+        apply_metrics_on_rows=False,
+    )
+    # Product A: East mean([10, 20])=15, West mean([40])=40
+    # Correct total = mean([10, 20, 40]) = 23.333...
+    # Wrong (mean-of-means) = mean([15, 40]) = 27.5
+    a_total = pivoted.loc[("A",)][("AVG(price)", "Subtotal")]
+    assert abs(a_total - 70 / 3) < 0.01
+
+    b_total = pivoted.loc[("B",)][("AVG(price)", "Subtotal")]
+    assert abs(b_total - 40.0) < 0.01
+
+
+def test_pivot_df_count_unique_row_totals():
+    """Regression: Count Unique Values (nunique) row totals must re-aggregate
+    from raw data instead of computing nunique-of-nuniques.
+    """
+    df = pd.DataFrame(
+        {
+            "region": ["East", "East", "East", "West", "West", "West"],
+            "product": ["A", "A", "A", "A", "B", "B"],
+            "metric_val": [10, 10, 20, 30, 40, 40],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["product"],
+        columns=["region"],
+        metrics=["metric_val"],
+        aggfunc="Count Unique Values",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=True,
+        show_columns_total=False,
+        apply_metrics_on_rows=False,
+    )
+    # Product A, East: nunique([10,10,20]) = 2, West: nunique([30]) = 1
+    # Correct total = nunique([10,10,20,30]) = 3
+    # Wrong (nunique-of-nuniques) = nunique([2, 1]) = 2
+    a_subtotal = pivoted.loc[("A",)][("metric_val", "Subtotal")]
+    assert a_subtotal == 3
+
+    b_subtotal = pivoted.loc[("B",)][("metric_val", "Subtotal")]
+    assert b_subtotal == 1
+
+
+def test_pivot_df_median_row_totals():
+    """Regression: Median (non-additive) row totals must re-aggregate from
+    raw data instead of computing median-of-medians.
+    """
+    df = pd.DataFrame(
+        {
+            "region": ["East", "East", "East", "West", "West"],
+            "product": ["X", "X", "X", "X", "X"],
+            "MEDIAN(val)": [1.0, 2.0, 3.0, 100.0, 200.0],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["product"],
+        columns=["region"],
+        metrics=["MEDIAN(val)"],
+        aggfunc="Median",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=True,
+        show_columns_total=False,
+        apply_metrics_on_rows=False,
+    )
+    # East median = 2.0, West median = 150.0
+    # Correct total = median([1,2,3,100,200]) = 3.0
+    # Wrong (median-of-medians) = median([2.0, 150.0]) = 76.0
+    x_total = pivoted.loc[("X",)][("MEDIAN(val)", "Subtotal")]
+    assert abs(x_total - 3.0) < 0.01
+
+
+def test_pivot_df_average_column_totals():
+    """Regression: Average column totals must re-aggregate from raw data."""
+    df = pd.DataFrame(
+        {
+            "region": ["East", "East", "West", "West"],
+            "product": ["A", "B", "A", "B"],
+            "AVG(price)": [10.0, 30.0, 40.0, 50.0],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["product"],
+        columns=["region"],
+        metrics=["AVG(price)"],
+        aggfunc="Average",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=False,
+        show_columns_total=True,
+        apply_metrics_on_rows=False,
+    )
+    # Column total for East: mean([10, 30]) = 20
+    # Column total for West: mean([40, 50]) = 45
+    total_row = pivoted.iloc[-1]
+    assert abs(total_row[("AVG(price)", "East")] - 20.0) < 0.01
+    assert abs(total_row[("AVG(price)", "West")] - 45.0) < 0.01
+
+
+def test_pivot_df_average_combined_row_and_column_totals():
+    """Regression: both row and column totals with a non-decomposable aggfunc.
+
+    Grand-total cells (intersection of row-total columns and column-total
+    rows) must not be blank/NaN.
+    """
+    df = pd.DataFrame(
+        {
+            "region": ["East", "East", "West", "West"],
+            "product": ["A", "B", "A", "B"],
+            "AVG(price)": [10.0, 30.0, 40.0, 50.0],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["product"],
+        columns=["region"],
+        metrics=["AVG(price)"],
+        aggfunc="Average",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=True,
+        show_columns_total=True,
+        apply_metrics_on_rows=False,
+    )
+    # Row subtotals
+    a_subtotal = pivoted.loc[("A",)][("AVG(price)", "Subtotal")]
+    assert abs(a_subtotal - 25.0) < 0.01  # mean([10, 40])
+
+    # Column total row
+    total_row = pivoted.iloc[-1]
+    assert abs(total_row[("AVG(price)", "East")] - 20.0) < 0.01
+    assert abs(total_row[("AVG(price)", "West")] - 45.0) < 0.01
+
+    # Grand total (intersection) must not be NaN
+    grand_total = total_row[("AVG(price)", "Subtotal")]
+    assert not pd.isna(grand_total), "Grand total must not be NaN"
+    assert abs(grand_total - 32.5) < 0.01  # mean([10, 30, 40, 50])
