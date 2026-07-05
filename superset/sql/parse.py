@@ -774,6 +774,37 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
+    # PostgreSQL `EXPLAIN` with the ANALYZE option actually executes the
+    # wrapped statement (to collect real-time statistics), so a mutating body
+    # such as `EXPLAIN (ANALYZE) DELETE FROM t` performs the DELETE.  The
+    # option can appear as a bare keyword prefix (`EXPLAIN ANALYZE <DML>`) or
+    # inside parenthesized option syntax (`EXPLAIN (ANALYZE) <DML>`,
+    # `EXPLAIN (ANALYZE, VERBOSE) <DML>`, etc.).  PostgreSQL also accepts the
+    # British spelling ANALYSE.  When ANALYZE is explicitly disabled
+    # (`ANALYZE FALSE`/`OFF`/`0`) the statement is NOT executed.
+    _EXPLAIN_ANALYZE_RE: re.Pattern[str] = re.compile(
+        r"^\s*"
+        r"(?:"
+        r"ANALY[ZS]E\s+"  # bare ANALYZE/ANALYSE (implicitly enabled)
+        r"|"
+        # parenthesized options containing ANALYZE/ANALYSE, not disabled
+        r"\([^)]*\bANALY[ZS]E\b(?!\s*(?:FALSE|OFF|0))[^)]*\)\s*"
+        r")"
+        r"(.+)",
+        re.IGNORECASE | re.DOTALL,
+    )
+
+    # Destructive DDL command names that sqlglot falls back to `exp.Command`
+    # for, used by `is_destructive()`.  DROP TABLE/ALTER TABLE parse as
+    # structured nodes, but `DROP EXTENSION`/`DROP RULE`/`ALTER SYSTEM` etc.
+    # hit the `exp.Command` fallback and would otherwise slip through.
+    _DESTRUCTIVE_COMMAND_NAMES: frozenset[str] = frozenset(
+        {
+            "DROP",
+            "ALTER",
+        }
+    )
+
     def __init__(
         self,
         statement: str | None = None,
@@ -971,19 +1002,22 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # Postgres runs DMLs prefixed by `EXPLAIN ANALYZE`, see
-        # https://www.postgresql.org/docs/current/sql-explain.html
+        # Postgres runs DMLs prefixed by `EXPLAIN ANALYZE`/`EXPLAIN (ANALYZE)`,
+        # see https://www.postgresql.org/docs/current/sql-explain.html
+        # The ANALYZE option causes the statement to actually be executed (not
+        # just planned), so a DML body is mutating.  Handles both the bare-
+        # keyword form and the parenthesized-option syntax.
         if (
             self._dialect == Dialects.POSTGRES
             and isinstance(self._parsed, exp.Command)
-            and self._parsed.name == "EXPLAIN"
-            and self._parsed.expression.name.upper().startswith("ANALYZE ")
+            and self._parsed.name.upper() == "EXPLAIN"
         ):
-            analyzed_sql = self._parsed.expression.name[len("ANALYZE ") :]
-            return SQLStatement(
-                statement=analyzed_sql,
-                engine=self.engine,
-            ).is_mutating()
+            match = self._EXPLAIN_ANALYZE_RE.match(self._parsed.expression.name)
+            if match:
+                return SQLStatement(
+                    statement=match.group(1),
+                    engine=self.engine,
+                ).is_mutating()
 
         return False
 
@@ -1002,13 +1036,19 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             exp.Alter,
         )
 
-        for node_type in destructive_nodes:
-            if self._parsed.find(node_type):
-                return True
+        if self._parsed.find(*destructive_nodes):
+            return True
 
-        # Handle ALTER parsed as Command (Oracle, MS SQL dialects)
-        if isinstance(self._parsed, exp.Command) and self._parsed.name == "ALTER":
-            return True  # pragma: no cover
+        # Handle DROP/ALTER parsed as Command. On some dialects (Oracle, MS
+        # SQL) `ALTER` falls back to exp.Command; on PostgreSQL, forms like
+        # `DROP EXTENSION`/`DROP RULE`/`ALTER SYSTEM` also do.  Using
+        # `.upper()` because exp.Command preserves the source-case of the
+        # head keyword.
+        if (
+            isinstance(self._parsed, exp.Command)
+            and self._parsed.name.upper() in self._DESTRUCTIVE_COMMAND_NAMES
+        ):
+            return True
 
         return False
 

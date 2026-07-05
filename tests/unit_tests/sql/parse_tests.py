@@ -1630,6 +1630,94 @@ def test_is_mutating_postgres_command_constructs(sql: str, expected: bool) -> No
 
 
 @pytest.mark.parametrize(
+    "sql, expected",
+    [
+        # --- CVE regression: EXPLAIN (ANALYZE) parenthesized-option bypass ---
+        # PostgreSQL `EXPLAIN (ANALYZE) <DML>` actually executes the DML to
+        # collect real-time statistics. The parenthesized option syntax was a
+        # bypass of the original bare-keyword check.
+        ("EXPLAIN (ANALYZE) DELETE FROM foo", True),
+        ("EXPLAIN (ANALYZE) INSERT INTO t VALUES (1)", True),
+        ("EXPLAIN (ANALYZE) UPDATE t SET x = 1", True),
+        # Multiple parenthesized options
+        ("EXPLAIN (ANALYZE, VERBOSE) DELETE FROM foo", True),
+        ("EXPLAIN (ANALYZE, BUFFERS) UPDATE t SET x = 1", True),
+        ("EXPLAIN (ANALYZE TRUE, BUFFERS TRUE) DELETE FROM foo", True),
+        # British spelling ANALYSE (PostgreSQL accepts both)
+        ("EXPLAIN (ANALYSE) DELETE FROM foo", True),
+        ("EXPLAIN ANALYSE DELETE FROM foo", True),
+        # ANALYZE with boolean value explicitly enabled
+        ("EXPLAIN (ANALYZE true) DELETE FROM foo", True),
+        ("EXPLAIN (ANALYZE ON) DELETE FROM foo", True),
+        # ANALYZE explicitly disabled — statement is NOT executed
+        ("EXPLAIN (ANALYZE FALSE) DELETE FROM foo", False),
+        ("EXPLAIN (ANALYZE OFF) SELECT * FROM foo", False),
+        ("EXPLAIN (ANALYZE 0) DELETE FROM foo", False),
+        # EXPLAIN without ANALYZE — statement is only planned, not executed
+        ("EXPLAIN SELECT * FROM foo", False),
+        ("EXPLAIN (VERBOSE) SELECT * FROM foo", False),
+        ("EXPLAIN (COSTS OFF) DELETE FROM foo", False),
+        ("EXPLAIN (BUFFERS) SELECT * FROM foo", False),
+        # Bare ANALYZE keyword form (pre-existing, regression pin)
+        ("EXPLAIN ANALYZE DELETE FROM foo", True),
+        ("EXPLAIN ANALYZE SELECT * FROM foo", False),
+        # Case-insensitive matching on the EXPLAIN command name
+        ("explain (analyze) DELETE FROM foo", True),
+        ("Explain (Analyze) DELETE FROM foo", True),
+    ],
+)
+def test_is_mutating_explain_analyze_variants(sql: str, expected: bool) -> None:
+    """
+    `EXPLAIN ANALYZE` / `EXPLAIN (ANALYZE)` actually executes the wrapped
+    statement. The read-only gate must classify such statements as mutating
+    when the body is DML, regardless of whether the ANALYZE option is given
+    as a bare keyword or inside parenthesized option syntax.
+
+    Regression tests for CVE-2026-23984 bypass vector via parenthesized
+    EXPLAIN options.
+    """
+    assert SQLStatement(sql, "postgresql").is_mutating() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        # Standard structured DDL nodes
+        ("DROP TABLE t", True),
+        ("DROP TABLE IF EXISTS t", True),
+        ("DROP VIEW v", True),
+        ("TRUNCATE TABLE t", True),
+        ("ALTER TABLE t ADD COLUMN x INT", True),
+        ("ALTER TABLE t DROP COLUMN x", True),
+        # Command-form DDL that sqlglot cannot fully model
+        ("DROP EXTENSION pg_trgm", True),
+        ("DROP RULE my_rule ON my_table", True),
+        ("ALTER SYSTEM SET wal_level = 'logical'", True),
+        # Case-insensitive: Command.name preserves source case
+        ("drop extension pg_trgm", True),
+        ("alter system SET wal_level = 'logical'", True),
+        # Non-destructive DDL
+        ("CREATE TABLE t (id INT)", False),
+        ("CREATE EXTENSION pg_trgm", False),
+        # DML is not destructive
+        ("INSERT INTO t VALUES (1)", False),
+        ("UPDATE t SET x = 1", False),
+        ("DELETE FROM t", False),
+        ("SELECT * FROM t", False),
+    ],
+)
+def test_is_destructive_command_form_ddl(sql: str, expected: bool) -> None:
+    """
+    `is_destructive` must catch DROP and ALTER that parse as `exp.Command`
+    (e.g. `DROP EXTENSION`, `DROP RULE`, `ALTER SYSTEM`) in addition to the
+    structured AST nodes (`exp.Drop`, `exp.Alter`).
+
+    Regression tests ensuring the Command-fallback path is covered.
+    """
+    assert SQLStatement(sql, "postgresql").is_destructive() == expected
+
+
+@pytest.mark.parametrize(
     "sql, engine, functions, expected",
     [
         # MySQL `@@<name>` syntax parses as exp.SessionParameter, which is
