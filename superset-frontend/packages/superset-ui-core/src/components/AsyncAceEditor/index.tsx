@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { forwardRef, useEffect, useCallback, ComponentType } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useCallback,
+  useRef,
+  ComponentType,
+} from 'react';
 
 import type {
   Editor as OrigEditor,
@@ -187,6 +193,24 @@ export function AsyncAceEditor(
         const editorFontFamily = fontFamily || token.fontFamilyCode;
         const langTools = acequire('ace/ext/language_tools');
 
+        // Keep a local handle on the editor instance regardless of whether the
+        // caller forwards a ref, while still populating any forwarded ref. This
+        // lets internal effects (e.g. the font re-measure below) run for every
+        // editor, including ref-less usages such as TextArea/Markdown controls.
+        const internalEditorRef = useRef<AceEditor | null>(null);
+        const setEditorRef = useCallback(
+          (instance: AceEditor | null) => {
+            internalEditorRef.current = instance;
+            if (typeof ref === 'function') {
+              ref(instance);
+            } else if (ref) {
+              (ref as React.MutableRefObject<AceEditor | null>).current =
+                instance;
+            }
+          },
+          [ref],
+        );
+
         const setCompleters = useCallback(
           (keywords: AceCompleterKeyword[]) => {
             const completer = {
@@ -226,8 +250,7 @@ export function AsyncAceEditor(
         // re-measure the font after the document fonts have settled so the
         // cursor stays aligned regardless of font load timing.
         useEffect(() => {
-          const editorInstance = (ref as React.RefObject<AceEditor>)?.current
-            ?.editor;
+          const editorInstance = internalEditorRef.current?.editor;
           if (!editorInstance) return undefined;
 
           const fonts =
@@ -244,7 +267,7 @@ export function AsyncAceEditor(
           return () => {
             cancelled = true;
           };
-        }, [ref, editorFontFamily]);
+        }, [editorFontFamily]);
 
         // Move autocomplete popup to the nearest parent container with data-ace-container
         useEffect(() => {
@@ -489,7 +512,7 @@ export function AsyncAceEditor(
               `}
             />
             <ReactAceEditor
-              ref={ref}
+              ref={setEditorRef}
               mode={mode}
               theme={theme}
               tabSize={tabSize}

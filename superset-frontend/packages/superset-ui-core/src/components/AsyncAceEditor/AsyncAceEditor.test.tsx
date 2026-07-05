@@ -118,6 +118,59 @@ test('re-measures the font after document fonts settle', async () => {
   });
 });
 
+test('re-measures the font for ref-less editors after fonts settle', async () => {
+  // TextArea/Markdown controls render the editor without forwarding a ref, so
+  // the fix must not depend on a caller-provided ref. Capture the editor via
+  // onLoad to prove the re-measure still runs.
+  let resolveFonts: () => void = () => {};
+  const readyPromise = new Promise<void>(resolve => {
+    resolveFonts = resolve;
+  });
+  const originalFonts = document.fonts;
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { ready: readyPromise },
+  });
+
+  let editorInstance: AceEditor['editor'] | undefined;
+  const { container } = render(
+    <TextAreaEditor
+      onLoad={editor => {
+        editorInstance = editor;
+      }}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(container.querySelector(selector)).toBeInTheDocument();
+  });
+
+  expect(editorInstance).toBeDefined();
+
+  if (!editorInstance) return;
+
+  const updateFontSizeSpy = jest
+    .spyOn(editorInstance.renderer, 'updateFontSize')
+    .mockImplementation(() => {});
+  const resizeSpy = jest
+    .spyOn(editorInstance, 'resize')
+    .mockImplementation(() => {});
+
+  resolveFonts();
+
+  await waitFor(() => {
+    expect(updateFontSizeSpy).toHaveBeenCalled();
+    expect(resizeSpy).toHaveBeenCalledWith(true);
+  });
+
+  updateFontSizeSpy.mockRestore();
+  resizeSpy.mockRestore();
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: originalFonts,
+  });
+});
+
 test('renders FullSQLEditor', async () => {
   const { container } = render(<FullSQLEditor />);
 
