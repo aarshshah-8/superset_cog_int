@@ -70,6 +70,54 @@ test('SQLEditor uses fontFamilyCode from theme', async () => {
   expect(fontFamily).toMatch(/mono|courier|consolas/i);
 });
 
+test('re-measures the font after document fonts settle', async () => {
+  // Ace measures the glyph width once at init; if the web font is not ready at
+  // that moment the cursor drifts. The editor should force a re-measure once
+  // document.fonts.ready resolves.
+  let resolveFonts: () => void = () => {};
+  const readyPromise = new Promise<void>(resolve => {
+    resolveFonts = resolve;
+  });
+  const originalFonts = document.fonts;
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { ready: readyPromise },
+  });
+
+  const ref = createRef<AceEditor>();
+  const { container } = render(<SQLEditor ref={ref as React.Ref<never>} />);
+
+  await waitFor(() => {
+    expect(container.querySelector(selector)).toBeInTheDocument();
+  });
+
+  const editorInstance = ref.current?.editor;
+  expect(editorInstance).toBeDefined();
+
+  if (!editorInstance) return;
+
+  const updateFontSizeSpy = jest
+    .spyOn(editorInstance.renderer, 'updateFontSize')
+    .mockImplementation(() => {});
+  const resizeSpy = jest
+    .spyOn(editorInstance, 'resize')
+    .mockImplementation(() => {});
+
+  resolveFonts();
+
+  await waitFor(() => {
+    expect(updateFontSizeSpy).toHaveBeenCalled();
+    expect(resizeSpy).toHaveBeenCalledWith(true);
+  });
+
+  updateFontSizeSpy.mockRestore();
+  resizeSpy.mockRestore();
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: originalFonts,
+  });
+});
+
 test('renders FullSQLEditor', async () => {
   const { container } = render(<FullSQLEditor />);
 

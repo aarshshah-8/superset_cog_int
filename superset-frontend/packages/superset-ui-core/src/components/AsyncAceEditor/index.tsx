@@ -219,6 +219,33 @@ export function AsyncAceEditor(
           }
         }, [keywords, setCompleters]);
 
+        // Ace measures glyph width once at initialization through its internal
+        // FontMetrics. When the monospace web font has not finished loading at
+        // that moment, it measures against a fallback font, so the text cursor
+        // drifts further from the glyphs the more the user types. Force Ace to
+        // re-measure the font after the document fonts have settled so the
+        // cursor stays aligned regardless of font load timing.
+        useEffect(() => {
+          const editorInstance = (ref as React.RefObject<AceEditor>)?.current
+            ?.editor;
+          if (!editorInstance) return undefined;
+
+          const fonts =
+            typeof document !== 'undefined' ? document.fonts : undefined;
+          if (!fonts?.ready) return undefined;
+
+          let cancelled = false;
+          fonts.ready.then(() => {
+            if (cancelled) return;
+            editorInstance.renderer.updateFontSize();
+            editorInstance.resize(true);
+          });
+
+          return () => {
+            cancelled = true;
+          };
+        }, [ref, editorFontFamily]);
+
         // Move autocomplete popup to the nearest parent container with data-ace-container
         useEffect(() => {
           const editorInstance = (ref as React.RefObject<AceEditor>)?.current
