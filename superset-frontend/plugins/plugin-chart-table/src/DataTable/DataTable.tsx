@@ -320,7 +320,7 @@ export default typedMemo(function DataTable<D extends object>({
         handleSortByChange([]);
       }
     }
-  }, [sortBy]);
+  }, [sortBy, columns, serverPagination, serverPaginationData, handleSortByChange]);
 
   // make setPageSize accept 0
   const setPageSize = (size: number) => {
