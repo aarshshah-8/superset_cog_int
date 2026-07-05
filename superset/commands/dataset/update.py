@@ -179,25 +179,56 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         ):
             exceptions.append(DatasetExistsValidationError(table))
 
-        self._validate_sql_access(db, catalog, schema, exceptions)
+        self._validate_data_access(db, table, catalog, schema, exceptions)
 
-    def _validate_sql_access(
+    def _validate_data_access(
         self,
         db: Database,
+        table: Table,
         catalog: str | None,
         schema: str | None,
         exceptions: list[ValidationError],
     ) -> None:
-        """Validate SQL query access if SQL is being updated."""
-        # we know we have a valid model
+        """Validate that the user has data access for the updated dataset.
+
+        Re-checks access whenever any data-source field changes (database,
+        sql, table_name, schema, or catalog), mirroring the checks in
+        ``CreateDatasetCommand``.
+        """
         self._model = cast(SqlaTable, self._model)
 
         sql = self._properties.get("sql")
-        if sql and sql != self._model.sql:
+        effective_sql = sql if sql is not None else self._model.sql
+
+        database_changed = "database" in self._properties
+        sql_changed = sql is not None and sql != self._model.sql
+        table_changed = (
+            "table_name" in self._properties
+            and self._properties["table_name"] != self._model.table_name
+        )
+        schema_changed = (
+            "schema" in self._properties
+            and self._properties["schema"] != self._model.schema
+        )
+        catalog_changed = (
+            "catalog" in self._properties
+            and self._properties.get("catalog") != self._model.catalog
+        )
+
+        if not (
+            sql_changed
+            or database_changed
+            or table_changed
+            or schema_changed
+            or catalog_changed
+        ):
+            return
+
+        if effective_sql:
             try:
                 security_manager.raise_for_access(
                     database=db,
-                    sql=sql,
+                    sql=effective_sql,
                     catalog=catalog,
                     schema=schema,
                 )
@@ -210,6 +241,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                         field_name="sql",
                     )
                 )
+        else:
+            try:
+                security_manager.raise_for_access(
+                    database=db,
+                    table=table,
+                )
+            except SupersetSecurityException as ex:
+                exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
 
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model

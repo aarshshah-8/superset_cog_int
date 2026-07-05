@@ -216,6 +216,9 @@ def test_update_dataset_validation_errors(
     mocker.patch(
         "superset.commands.utils.security_manager.get_user_by_id", return_value=None
     )
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
     mock_database = mocker.MagicMock()
     mock_database.id = 1
     mock_database.get_default_catalog.return_value = "catalog"
@@ -1114,3 +1117,318 @@ def test_validate_folders_metrics_vs_columns_behavior(mocker: MockerFixture) -> 
         command2._validate_semantics([])
     except Exception as e:
         pytest.fail(f"Should work with new metric UUIDs when new metrics provided: {e}")
+
+
+# ---------------------------------------------------------------------------
+# CVE-2026-23982 regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_update_dataset_database_change_rechecks_sql_access(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Changing database_id without changing SQL must re-validate SQL access
+    against the new database.  Before the fix, changing only database_id
+    skipped the access check entirely.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+
+    old_db = mocker.MagicMock()
+    old_db.id = 1
+    old_db.get_default_catalog.return_value = "catalog"
+    old_db.allow_multi_catalog = False
+
+    new_db = mocker.MagicMock()
+    new_db.id = 2
+    new_db.get_default_catalog.return_value = "catalog"
+    new_db.allow_multi_catalog = False
+
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = old_db
+    mock_dataset.catalog = "catalog"
+    mock_dataset.schema = "public"
+    mock_dataset.table_name = "test_table"
+    mock_dataset.sql = "SELECT * FROM public.test_table"
+    mock_dataset.owners = []
+
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = new_db
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    mock_raise = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="Access denied on new database",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"database_id": 2}).run()
+
+    mock_raise.assert_called_once()
+    assert any(
+        "Access denied on new database" in str(exc) for exc in excinfo.value._exceptions
+    )
+
+
+def test_update_dataset_database_change_physical_table_checks_table_access(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Changing database_id on a physical dataset (no SQL) must check
+    table-level access on the new database.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+
+    old_db = mocker.MagicMock()
+    old_db.id = 1
+    old_db.get_default_catalog.return_value = "catalog"
+    old_db.allow_multi_catalog = False
+
+    new_db = mocker.MagicMock()
+    new_db.id = 2
+    new_db.get_default_catalog.return_value = "catalog"
+    new_db.allow_multi_catalog = False
+
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = old_db
+    mock_dataset.catalog = "catalog"
+    mock_dataset.schema = "public"
+    mock_dataset.table_name = "test_table"
+    mock_dataset.sql = None  # physical table dataset
+    mock_dataset.owners = []
+
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = new_db
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    mock_raise = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="Table access denied",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"database_id": 2}).run()
+
+    mock_raise.assert_called_once()
+    # Verify it was called with table= (not sql=)
+    call_kwargs = mock_raise.call_args[1]
+    assert "table" in call_kwargs
+    assert "sql" not in call_kwargs
+    assert any("Table access denied" in str(exc) for exc in excinfo.value._exceptions)
+
+
+def test_update_dataset_table_name_change_checks_access(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Changing table_name on a physical dataset must trigger a table access
+    check.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+
+    mock_database = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "catalog"
+    mock_database.allow_multi_catalog = False
+
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = mock_database
+    mock_dataset.catalog = "catalog"
+    mock_dataset.schema = "public"
+    mock_dataset.table_name = "allowed_table"
+    mock_dataset.sql = None
+    mock_dataset.owners = []
+
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = mock_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    mock_raise = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="No access to restricted_table",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"table_name": "restricted_table"}).run()
+
+    mock_raise.assert_called_once()
+    assert any(
+        "No access to restricted_table" in str(exc) for exc in excinfo.value._exceptions
+    )
+
+
+def test_update_dataset_schema_change_rechecks_access(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Changing schema must re-validate access even when SQL is unchanged.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+
+    mock_database = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "catalog"
+    mock_database.allow_multi_catalog = False
+
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = mock_database
+    mock_dataset.catalog = "catalog"
+    mock_dataset.schema = "public"
+    mock_dataset.table_name = "test_table"
+    mock_dataset.sql = "SELECT * FROM test_table"
+    mock_dataset.owners = []
+
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = mock_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    mock_raise = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="No access to restricted_schema",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"schema": "restricted_schema"}).run()
+
+    mock_raise.assert_called_once()
+    assert any(
+        "No access to restricted_schema" in str(exc)
+        for exc in excinfo.value._exceptions
+    )
+
+
+def test_update_dataset_no_source_change_skips_access_check(
+    mocker: MockerFixture,
+) -> None:
+    """
+    When no data-source field changes (e.g. renaming the dataset),
+    the access check must NOT fire — preserving existing behaviour.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+
+    mock_database = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "catalog"
+    mock_database.allow_multi_catalog = False
+
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = mock_database
+    mock_dataset.catalog = "catalog"
+    mock_dataset.schema = "public"
+    mock_dataset.table_name = "test_table"
+    mock_dataset.sql = "SELECT * FROM test_table"
+    mock_dataset.owners = []
+
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = mock_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+    mock_dataset_dao.update.return_value = mock_dataset
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    mock_raise = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+
+    # Only change description – no data-source fields touched
+    UpdateDatasetCommand(1, {"description": "New description"}).run()
+
+    mock_raise.assert_not_called()
+
+
+def test_update_dataset_catalog_change_rechecks_access(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Changing catalog must re-validate access.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+
+    mock_database = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "default_catalog"
+    mock_database.allow_multi_catalog = True
+
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = mock_database
+    mock_dataset.catalog = "default_catalog"
+    mock_dataset.schema = "public"
+    mock_dataset.table_name = "test_table"
+    mock_dataset.sql = None
+    mock_dataset.owners = []
+
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = mock_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    mock_raise = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="No access to restricted_catalog",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"catalog": "restricted_catalog"}).run()
+
+    mock_raise.assert_called_once()
+    assert any(
+        "No access to restricted_catalog" in str(exc)
+        for exc in excinfo.value._exceptions
+    )
