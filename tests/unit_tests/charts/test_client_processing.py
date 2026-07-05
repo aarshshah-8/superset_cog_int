@@ -3178,3 +3178,43 @@ def test_pivot_df_average_column_totals():
     total_row = pivoted.iloc[-1]
     assert abs(total_row[("AVG(price)", "East")] - 20.0) < 0.01
     assert abs(total_row[("AVG(price)", "West")] - 45.0) < 0.01
+
+
+def test_pivot_df_average_combined_row_and_column_totals():
+    """Regression: both row and column totals with a non-decomposable aggfunc.
+
+    Grand-total cells (intersection of row-total columns and column-total
+    rows) must not be blank/NaN.
+    """
+    df = pd.DataFrame(
+        {
+            "region": ["East", "East", "West", "West"],
+            "product": ["A", "B", "A", "B"],
+            "AVG(price)": [10.0, 30.0, 40.0, 50.0],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["product"],
+        columns=["region"],
+        metrics=["AVG(price)"],
+        aggfunc="Average",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=True,
+        show_columns_total=True,
+        apply_metrics_on_rows=False,
+    )
+    # Row subtotals
+    a_subtotal = pivoted.loc[("A",)][("AVG(price)", "Subtotal")]
+    assert abs(a_subtotal - 25.0) < 0.01  # mean([10, 40])
+
+    # Column total row
+    total_row = pivoted.iloc[-1]
+    assert abs(total_row[("AVG(price)", "East")] - 20.0) < 0.01
+    assert abs(total_row[("AVG(price)", "West")] - 45.0) < 0.01
+
+    # Grand total (intersection) must not be NaN
+    grand_total = total_row[("AVG(price)", "Subtotal")]
+    assert not pd.isna(grand_total), "Grand total must not be NaN"
+    assert abs(grand_total - 32.5) < 0.01  # mean([10, 30, 40, 50])

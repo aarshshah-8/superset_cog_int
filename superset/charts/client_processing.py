@@ -389,6 +389,12 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     if not isinstance(df.columns, pd.MultiIndex):
         df.columns = pd.MultiIndex.from_tuples([(str(i),) for i in df.columns])
 
+    # Capture original data columns before total columns are inserted,
+    # so column-total computation can distinguish them.
+    original_pivot_cols: set[Any] = (
+        set(df.columns.tolist()) if original_df is not None else set()
+    )
+
     if show_rows_total:
         # add subtotal for each group and overall total; we start from the
         # overall group, and iterate deeper into subgroups
@@ -441,12 +447,6 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
                 subtotal_name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
                 # insert column after subgroup
                 df.insert(int(slice_.stop), subtotal_name, subtotal)
-
-    # Track original pivot columns so that column-total computation
-    # can distinguish data columns from inserted total columns.
-    original_pivot_cols: set[Any] = (
-        set(df.columns.tolist()) if original_df is not None else set()
-    )
 
     if rows and show_columns_total:
         # add subtotal for each group and overall total; we start from the
