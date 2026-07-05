@@ -303,3 +303,60 @@ def test_get_datatype_pymysql_fallback():
     finally:
         # Restore original state
         MySQLEngineSpec.type_code_map = original_type_code_map
+
+
+@pytest.mark.parametrize(
+    "time_grain,expected_result",
+    [
+        (None, "col"),
+        (
+            "PT1S",
+            "DATE_ADD(DATE(col), INTERVAL (HOUR(col)*60*60 + MINUTE(col)*60 + SECOND(col)) SECOND)",  # noqa: E501
+        ),
+        (
+            "PT1M",
+            "DATE_ADD(DATE(col), INTERVAL (HOUR(col)*60 + MINUTE(col)) MINUTE)",
+        ),
+        ("PT1H", "DATE_ADD(DATE(col), INTERVAL HOUR(col) HOUR)"),
+        ("P1D", "DATE(col)"),
+        ("P1W", "DATE(DATE_SUB(col, INTERVAL DAYOFWEEK(col) - 1 DAY))"),
+        ("P1M", "DATE(DATE_SUB(col, INTERVAL DAYOFMONTH(col) - 1 DAY))"),
+        (
+            "P3M",
+            "MAKEDATE(YEAR(col), 1) + INTERVAL QUARTER(col) QUARTER - INTERVAL 1 QUARTER",  # noqa: E501
+        ),
+        ("P1Y", "DATE(DATE_SUB(col, INTERVAL DAYOFYEAR(col) - 1 DAY))"),
+    ],
+)
+def test_timegrain_expressions(time_grain: Optional[str], expected_result: str) -> None:
+    """
+    DB Eng Specs (mysql): Test time grain expressions.
+
+    The ``HOUR`` grain in particular must keep its ``DATE(...)`` truncation so
+    that rows are aggregated per hour instead of returning one row per record.
+    """
+    from sqlalchemy import column
+
+    from superset.db_engine_specs.mysql import MySQLEngineSpec as spec  # noqa: N813
+
+    actual = str(
+        spec.get_timestamp_expr(col=column("col"), pdf=None, time_grain=time_grain)
+    )
+    assert actual == expected_result
+
+
+def test_starrocks_inherits_hour_timegrain() -> None:
+    """
+    DB Eng Specs (starrocks): StarRocks inherits MySQL time grain expressions,
+    so hourly bucketing must produce the same truncating SQL.
+    """
+    from sqlalchemy import column
+
+    from superset.db_engine_specs.starrocks import StarRocksEngineSpec
+
+    actual = str(
+        StarRocksEngineSpec.get_timestamp_expr(
+            col=column("col"), pdf=None, time_grain="PT1H"
+        )
+    )
+    assert actual == "DATE_ADD(DATE(col), INTERVAL HOUR(col) HOUR)"
