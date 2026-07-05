@@ -339,6 +339,13 @@ const TableSelector: FunctionComponent<TableSelectorProps> = ({
       <>
         <StyledFormLabel>{label}</StyledFormLabel>
         {renderSelectRow(select, refreshLabel)}
+        {data?.hasMore && !loadingTables && (
+          <span className="table-length">
+            {t(
+              'The table list is truncated because the result is too large. Refine your search with the input above.',
+            )}
+          </span>
+        )}
       </>
     );
   }
