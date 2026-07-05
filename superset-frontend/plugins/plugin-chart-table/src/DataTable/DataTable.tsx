@@ -301,9 +301,16 @@ export default typedMemo(function DataTable<D extends object>({
 
   // updating the sort by to the own State of table viz
   useEffect(() => {
+    if (!serverPagination) return;
+
     const serverSortBy = serverPaginationData?.sortBy || [];
 
-    if (serverPagination && !isEqual(sortBy, serverSortBy)) {
+    // Compare only id and desc (fields managed by react-table) to avoid
+    // infinite loops caused by the derived `key` field that we add below.
+    const comparable = (items: { id?: string; desc?: boolean }[]) =>
+      items.map(({ id, desc }) => ({ id, desc }));
+
+    if (!isEqual(comparable(sortBy), comparable(serverSortBy))) {
       if (Array.isArray(sortBy) && sortBy.length > 0) {
         const [sortByItem] = sortBy;
         const matchingColumn = columns.find(col => col?.id === sortByItem?.id);
@@ -320,7 +327,7 @@ export default typedMemo(function DataTable<D extends object>({
         handleSortByChange([]);
       }
     }
-  }, [sortBy]);
+  }, [sortBy, columns, serverPagination, serverPaginationData, handleSortByChange]);
 
   // make setPageSize accept 0
   const setPageSize = (size: number) => {
