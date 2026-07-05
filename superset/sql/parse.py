@@ -985,8 +985,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             return True
 
         # depending on the dialect (Oracle, MS SQL) the `ALTER` is parsed as a
-        # command, not an expression - check at root level
-        if isinstance(self._parsed, exp.Command) and self._parsed.name == "ALTER":
+        # command, not an expression - check at root level.  Use `.upper()`
+        # because exp.Command preserves source case.
+        if (
+            isinstance(self._parsed, exp.Command)
+            and self._parsed.name.upper() == "ALTER"
+        ):
             return True  # pragma: no cover
 
         # PostgreSQL constructs that sqlglot represents as an opaque
