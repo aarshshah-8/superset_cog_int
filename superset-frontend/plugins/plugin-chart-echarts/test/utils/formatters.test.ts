@@ -17,6 +17,8 @@
  * under the License.
  */
 import {
+  createSmartDateFormatter,
+  getTimeFormatterRegistry,
   NumberFormats,
   SMART_DATE_ID,
   SMART_DATE_VERBOSE_ID,
@@ -134,6 +136,57 @@ test('getXAxisFormatter time grain aware formatting should prevent problematic f
     expect(dayResult).not.toMatch(/\.\d+ms/);
     expect(dayResult).not.toMatch(/:\d{2}:\d{2}/); // No seconds
   });
+});
+
+// The precision tests below need the real SMART_DATE formatter registered so
+// that formatted output reflects the normalized date. Without registration the
+// registry falls back to a literal formatter for the unknown "smart_date" key.
+getTimeFormatterRegistry().registerValue(
+  SMART_DATE_ID,
+  createSmartDateFormatter(),
+);
+
+test('getXAxisFormatter should preserve minute precision for sub-hour minute grains', () => {
+  const date = new Date('2025-03-15T21:13:32.389Z');
+  [
+    TimeGranularity.MINUTE,
+    TimeGranularity.FIVE_MINUTES,
+    TimeGranularity.TEN_MINUTES,
+    TimeGranularity.FIFTEEN_MINUTES,
+    TimeGranularity.THIRTY_MINUTES,
+  ].forEach(grain => {
+    const formatter = getXAxisFormatter(SMART_DATE_ID, grain) as TimeFormatter;
+    const result = formatter.format(date);
+    // Minute must be preserved (regression: was collapsed to top of hour)
+    expect(result).toContain('09:13');
+    // Seconds and milliseconds should be dropped
+    expect(result).not.toMatch(/\.\d+/);
+    expect(result).not.toMatch(/:\d{2}:\d{2}/);
+  });
+});
+
+test('getXAxisFormatter should preserve second precision for SECOND grain', () => {
+  const date = new Date('2025-03-15T21:13:32.389Z');
+  const formatter = getXAxisFormatter(
+    SMART_DATE_ID,
+    TimeGranularity.SECOND,
+  ) as TimeFormatter;
+  const result = formatter.format(date);
+  // Second must be preserved (regression: was collapsed to top of hour)
+  expect(result).toContain(':32');
+  // Milliseconds should still be dropped
+  expect(result).not.toMatch(/\.\d+/);
+});
+
+test('getXAxisFormatter should still collapse to top of hour for HOUR grain', () => {
+  const date = new Date('2025-03-15T21:13:32.389Z');
+  const formatter = getXAxisFormatter(
+    SMART_DATE_ID,
+    TimeGranularity.HOUR,
+  ) as TimeFormatter;
+  const result = formatter.format(date);
+  expect(result).not.toMatch(/:\d{2}/); // No minutes or seconds
+  expect(result).not.toMatch(/\.\d+/);
 });
 
 test('getXAxisFormatter time grain parameter should be passed correctly', () => {
