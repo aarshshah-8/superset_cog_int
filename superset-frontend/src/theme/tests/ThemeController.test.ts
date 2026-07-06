@@ -298,7 +298,7 @@ test('ThemeController handles only default theme', () => {
   jest.clearAllMocks();
 
   expect(() => controller.setThemeMode(ThemeMode.DARK)).toThrow(
-    'Theme mode changes are not allowed when only one theme is available',
+    'Theme mode "dark" is not available in the current configuration',
   );
 
   expect(mockSetConfig).not.toHaveBeenCalled();
@@ -440,7 +440,7 @@ test('ThemeController handles missing theme gracefully', () => {
   const controller = createController();
 
   expect(() => controller.setThemeMode(ThemeMode.DARK)).toThrow(
-    'Theme mode changes are not allowed when only one theme is available',
+    'Theme mode "dark" is not available in the current configuration',
   );
 
   expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
@@ -750,6 +750,26 @@ test('colorful mode is restored from saved storage', () => {
 
   const controller = createController();
 
+  expect(controller.getCurrentMode()).toBe(ThemeMode.COLORFUL);
+});
+
+test('colorful mode is selectable even when no dark theme is configured', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({
+      default: DEFAULT_THEME,
+      dark: {},
+    }),
+  );
+
+  const controller = createController({ defaultTheme: { token: {} } });
+
+  // The theme switcher stays available since colorful is always selectable
+  expect(controller.canSetMode()).toBe(true);
+
+  mockColorfulMerge();
+  jest.clearAllMocks();
+
+  expect(() => controller.setThemeMode(ThemeMode.COLORFUL)).not.toThrow();
   expect(controller.getCurrentMode()).toBe(ThemeMode.COLORFUL);
 });
 
@@ -1201,7 +1221,7 @@ test('setThemeConfig handles theme_default only', () => {
   );
 
   expect(controller.canSetTheme()).toBe(true);
-  expect(controller.canSetMode()).toBe(false);
+  expect(controller.canSetMode()).toBe(true);
 });
 
 test('setThemeConfig handles theme_default and theme_dark without settings', () => {
@@ -1298,7 +1318,7 @@ test('setThemeConfig handles missing theme_dark gracefully', () => {
 
   controller.setThemeConfig(themeConfig);
 
-  expect(controller.canSetMode()).toBe(false);
+  expect(controller.canSetMode()).toBe(true);
 });
 
 test('setThemeConfig preserves existing theme mode when possible', () => {

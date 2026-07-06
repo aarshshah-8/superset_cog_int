@@ -234,10 +234,12 @@ export class ThemeController {
 
   /**
    * Check if the user can update the theme mode.
-   * Only possible if dark theme is available
+   * The default (light) and colorful modes are always available, while dark
+   * and system additionally require a configured dark theme. Since more than
+   * one mode is always selectable, mode switching is always possible.
    */
   public canSetMode(): boolean {
-    return this.darkTheme !== null;
+    return true;
   }
 
   /**
@@ -893,10 +895,12 @@ export class ThemeController {
    * @throws {Error} If the user does not have permission to update the theme mode
    */
   private validateModeUpdatePermission(newMode: ThemeMode): void {
-    // Check if user can set a new theme mode (dark theme must exist)
-    if (!this.canSetMode())
+    // Check that the specific requested mode is available in this deployment
+    // (e.g. dark/system require a configured dark theme, while default and
+    // colorful are always available).
+    if (!this.isValidThemeMode(newMode))
       throw new Error(
-        'Theme mode changes are not allowed when only one theme is available',
+        `Theme mode "${newMode}" is not available in the current configuration`,
       );
   }
 
