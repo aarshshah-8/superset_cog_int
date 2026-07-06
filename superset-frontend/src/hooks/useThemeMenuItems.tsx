@@ -54,6 +54,7 @@ export const useThemeMenuItems = ({
       () => ({
         [ThemeAlgorithm.DEFAULT]: <Icons.SunOutlined />,
         [ThemeAlgorithm.DARK]: <Icons.MoonOutlined />,
+        [ThemeMode.COLORFUL]: <Icons.BgColorsOutlined />,
         [ThemeMode.SYSTEM]: <Icons.FormatPainterOutlined />,
         [ThemeAlgorithm.COMPACT]: <Icons.CompressOutlined />,
       }),
@@ -90,6 +91,15 @@ export const useThemeMenuItems = ({
         </>
       ),
       onClick: () => handleSelect(ThemeMode.DARK),
+    },
+    {
+      key: ThemeMode.COLORFUL,
+      label: (
+        <>
+          <Icons.BgColorsOutlined /> {t('Colorful')}
+        </>
+      ),
+      onClick: () => handleSelect(ThemeMode.COLORFUL),
     },
     ...(allowOSPreference
       ? [

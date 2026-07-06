@@ -30,6 +30,7 @@ export function getInitialThemeMode(): ThemeMode {
   const params = new URLSearchParams(window.location.search);
   const themeMode = params.get('themeMode');
   if (themeMode === 'dark') return ThemeMode.DARK;
+  if (themeMode === 'colorful') return ThemeMode.COLORFUL;
   if (themeMode === 'system') return ThemeMode.SYSTEM;
   return ThemeMode.DEFAULT;
 }

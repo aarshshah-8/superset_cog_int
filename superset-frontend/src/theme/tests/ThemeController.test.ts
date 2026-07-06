@@ -30,7 +30,11 @@ import type {
   CommonBootstrapData,
 } from 'src/types/bootstrapTypes';
 import getBootstrapData from 'src/utils/getBootstrapData';
-import { LocalStorageAdapter, ThemeController } from '../ThemeController';
+import {
+  COLORFUL_THEME_CONFIG,
+  LocalStorageAdapter,
+  ThemeController,
+} from '../ThemeController';
 
 jest.mock('../../utils/getBootstrapData');
 const mockGetBootstrapData = getBootstrapData as jest.MockedFunction<
@@ -294,7 +298,7 @@ test('ThemeController handles only default theme', () => {
   jest.clearAllMocks();
 
   expect(() => controller.setThemeMode(ThemeMode.DARK)).toThrow(
-    'Theme mode changes are not allowed when only one theme is available',
+    'Theme mode "dark" is not available in the current configuration',
   );
 
   expect(mockSetConfig).not.toHaveBeenCalled();
@@ -436,7 +440,7 @@ test('ThemeController handles missing theme gracefully', () => {
   const controller = createController();
 
   expect(() => controller.setThemeMode(ThemeMode.DARK)).toThrow(
-    'Theme mode changes are not allowed when only one theme is available',
+    'Theme mode "dark" is not available in the current configuration',
   );
 
   expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
@@ -681,6 +685,92 @@ test('ThemeController handles color tokens correctly in theme switching', () => 
 
   expect(lastCall.token.colorBgBase).toBe('#141118');
   expect(lastCall.token.colorTextBase).toBe('#fdc7c7');
+});
+
+// Colorful mode tests
+// Theme.fromConfig is mocked globally, so we point its toSerializedConfig at
+// the colorful config to emulate merging colorful tokens onto the base theme.
+const mockColorfulMerge = () =>
+  mockThemeFromConfig.mockReturnValue({
+    ...mockThemeObject,
+    toSerializedConfig: () => COLORFUL_THEME_CONFIG,
+  });
+
+test('COLORFUL_THEME_CONFIG is a light theme with vibrant tokens', () => {
+  expect(COLORFUL_THEME_CONFIG.token?.colorPrimary).toBe('#c838a0');
+  expect(COLORFUL_THEME_CONFIG.algorithm).toBe(ThemeAlgorithm.DEFAULT);
+});
+
+test('setThemeMode applies the built-in colorful theme', () => {
+  const controller = createController();
+
+  mockColorfulMerge();
+  jest.clearAllMocks();
+  controller.setThemeMode(ThemeMode.COLORFUL);
+
+  expect(controller.getCurrentMode()).toBe(ThemeMode.COLORFUL);
+
+  const lastCall =
+    mockSetConfig.mock.calls[mockSetConfig.mock.calls.length - 1][0];
+
+  // Colorful tokens are applied
+  expect(lastCall.token.colorPrimary).toBe('#c838a0');
+  expect(lastCall.token.colorBgBase).toBe('#fff7fb');
+  // Colorful is a light theme, so it uses the default (light) algorithm
+  expect(lastCall.algorithm).toBe(antdThemeImport.defaultAlgorithm);
+});
+
+test('colorful mode resolves to a light theme', () => {
+  const controller = createController();
+
+  mockColorfulMerge();
+  controller.setThemeMode(ThemeMode.COLORFUL);
+
+  expect(controller.getCurrentModeResolved()).toBe('light');
+});
+
+test('colorful mode is persisted to storage', () => {
+  const controller = createController();
+
+  mockColorfulMerge();
+  jest.clearAllMocks();
+  controller.setThemeMode(ThemeMode.COLORFUL);
+
+  expect(mockLocalStorage.setItem).toHaveBeenCalledWith(
+    'superset-theme-mode',
+    ThemeMode.COLORFUL,
+  );
+});
+
+test('colorful mode is restored from saved storage', () => {
+  mockColorfulMerge();
+  mockLocalStorage.getItem.mockImplementation((key: string) =>
+    key === 'superset-theme-mode' ? ThemeMode.COLORFUL : null,
+  );
+
+  const controller = createController();
+
+  expect(controller.getCurrentMode()).toBe(ThemeMode.COLORFUL);
+});
+
+test('colorful mode is selectable even when no dark theme is configured', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({
+      default: DEFAULT_THEME,
+      dark: {},
+    }),
+  );
+
+  const controller = createController({ defaultTheme: { token: {} } });
+
+  // The theme switcher stays available since colorful is always selectable
+  expect(controller.canSetMode()).toBe(true);
+
+  mockColorfulMerge();
+  jest.clearAllMocks();
+
+  expect(() => controller.setThemeMode(ThemeMode.COLORFUL)).not.toThrow();
+  expect(controller.getCurrentMode()).toBe(ThemeMode.COLORFUL);
 });
 
 // Algorithm Combinations tests
@@ -1131,7 +1221,7 @@ test('setThemeConfig handles theme_default only', () => {
   );
 
   expect(controller.canSetTheme()).toBe(true);
-  expect(controller.canSetMode()).toBe(false);
+  expect(controller.canSetMode()).toBe(true);
 });
 
 test('setThemeConfig handles theme_default and theme_dark without settings', () => {
@@ -1228,7 +1318,7 @@ test('setThemeConfig handles missing theme_dark gracefully', () => {
 
   controller.setThemeConfig(themeConfig);
 
-  expect(controller.canSetMode()).toBe(false);
+  expect(controller.canSetMode()).toBe(true);
 });
 
 test('setThemeConfig preserves existing theme mode when possible', () => {

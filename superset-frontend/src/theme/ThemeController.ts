@@ -23,6 +23,7 @@ import {
   type ThemeStorage,
   isThemeConfigDark,
   Theme,
+  ThemeAlgorithm,
   ThemeMode,
   themeObject as supersetThemeObject,
   normalizeThemeConfig,
@@ -42,6 +43,33 @@ const STORAGE_KEYS = {
 } as const;
 
 const MEDIA_QUERY_DARK_SCHEME = '(prefers-color-scheme: dark)';
+
+/**
+ * Built-in "colorful" theme. It layers a vibrant, high-saturation palette on
+ * top of the light (default) theme so Superset looks playful while remaining
+ * legible. Because it uses the DEFAULT (light) algorithm, it resolves to a
+ * light theme for the purposes of `data-theme-mode` and system detection.
+ */
+export const COLORFUL_THEME_CONFIG: AnyThemeConfig = {
+  token: {
+    // eslint-disable-next-line theme-colors/no-literal-colors
+    colorPrimary: '#c838a0', // vivid magenta
+    // eslint-disable-next-line theme-colors/no-literal-colors
+    colorLink: '#7b3fe4', // electric purple
+    // eslint-disable-next-line theme-colors/no-literal-colors
+    colorInfo: '#2d9cdb', // bright blue
+    // eslint-disable-next-line theme-colors/no-literal-colors
+    colorSuccess: '#27ae60', // green
+    // eslint-disable-next-line theme-colors/no-literal-colors
+    colorWarning: '#f2994a', // orange
+    // eslint-disable-next-line theme-colors/no-literal-colors
+    colorError: '#eb5757', // red
+    // eslint-disable-next-line theme-colors/no-literal-colors
+    colorBgBase: '#fff7fb', // soft pink-tinted background
+    borderRadius: 8,
+  },
+  algorithm: ThemeAlgorithm.DEFAULT,
+};
 
 export class LocalStorageAdapter implements ThemeStorage {
   getItem(key: string): string | null {
@@ -206,10 +234,12 @@ export class ThemeController {
 
   /**
    * Check if the user can update the theme mode.
-   * Only possible if dark theme is available
+   * The default (light) and colorful modes are always available, while dark
+   * and system additionally require a configured dark theme. Since more than
+   * one mode is always selectable, mode switching is always possible.
    */
   public canSetMode(): boolean {
-    return this.darkTheme !== null;
+    return true;
   }
 
   /**
@@ -757,6 +787,19 @@ export class ThemeController {
       return normalizedOverride;
     }
 
+    // The colorful theme is a built-in override layered on top of the light
+    // (default) theme. It is always available, independent of bootstrap themes.
+    if (mode === ThemeMode.COLORFUL) {
+      if (this.defaultTheme) {
+        const mergedTheme = Theme.fromConfig(
+          COLORFUL_THEME_CONFIG,
+          this.defaultTheme,
+        );
+        return mergedTheme.toSerializedConfig();
+      }
+      return COLORFUL_THEME_CONFIG;
+    }
+
     let resolvedMode: ThemeMode = mode;
 
     if (mode === ThemeMode.SYSTEM) {
@@ -827,6 +870,9 @@ export class ThemeController {
       case ThemeMode.DEFAULT:
         // Default mode is valid if we have a default theme
         return !!this.defaultTheme;
+      case ThemeMode.COLORFUL:
+        // Colorful mode is a built-in theme and is always available
+        return true;
       case ThemeMode.SYSTEM:
         // System mode is valid if dark mode is available
         return !!this.darkTheme;
@@ -849,10 +895,12 @@ export class ThemeController {
    * @throws {Error} If the user does not have permission to update the theme mode
    */
   private validateModeUpdatePermission(newMode: ThemeMode): void {
-    // Check if user can set a new theme mode (dark theme must exist)
-    if (!this.canSetMode())
+    // Check that the specific requested mode is available in this deployment
+    // (e.g. dark/system require a configured dark theme, while default and
+    // colorful are always available).
+    if (!this.isValidThemeMode(newMode))
       throw new Error(
-        'Theme mode changes are not allowed when only one theme is available',
+        `Theme mode "${newMode}" is not available in the current configuration`,
       );
   }
 

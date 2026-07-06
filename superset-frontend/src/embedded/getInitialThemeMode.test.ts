@@ -41,6 +41,14 @@ test('returns ThemeMode.SYSTEM when ?themeMode=system', () => {
   expect(getInitialThemeMode()).toBe(ThemeMode.SYSTEM);
 });
 
+test('returns ThemeMode.COLORFUL when ?themeMode=colorful', () => {
+  locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
+    ...window.location,
+    search: '?themeMode=colorful',
+  } as Location);
+  expect(getInitialThemeMode()).toBe(ThemeMode.COLORFUL);
+});
+
 test('returns ThemeMode.DEFAULT when ?themeMode=light', () => {
   locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
     ...window.location,
