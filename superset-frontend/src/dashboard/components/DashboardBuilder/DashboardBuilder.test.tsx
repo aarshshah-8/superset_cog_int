@@ -623,3 +623,45 @@ test('should maintain layout when switching between tabs', async () => {
   expect(gridContainer).toBeInTheDocument();
   expect(tabPanels.length).toBeGreaterThan(0);
 });
+
+test('should render chart holder tiles with a visible border using the theme colorBorder token', () => {
+  (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
+    100,
+    jest.fn(),
+  ]);
+  (fetchFaveStar as jest.Mock).mockReturnValue({ type: 'mock-action' });
+  (setActiveTab as jest.Mock).mockReturnValue({ type: 'mock-action' });
+
+  render(<DashboardBuilder />, {
+    useRedux: true,
+    store: storeWithState({
+      ...mockState,
+      dashboardLayout: undoableDashboardLayout,
+    }),
+    useDnd: true,
+    useRouter: true,
+    useTheme: true,
+  });
+
+  const chartHolderAfterRule = Array.from(document.styleSheets)
+    .flatMap(sheet => {
+      try {
+        return Array.from(sheet.cssRules).map(rule => rule.cssText);
+      } catch {
+        return [];
+      }
+    })
+    .find(
+      rule =>
+        rule.includes('dashboard--editing') &&
+        rule.includes('chart-holder:after') &&
+        !rule.includes(':hover') &&
+        !rule.includes('resizing') &&
+        rule.includes('content:'),
+    );
+  expect(chartHolderAfterRule).toBeDefined();
+  expect(chartHolderAfterRule).toContain(
+    `border: 1px solid ${supersetTheme.colorBorder}`,
+  );
+  expect(chartHolderAfterRule).not.toContain('transparent');
+});
