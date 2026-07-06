@@ -232,7 +232,7 @@ const DashboardContentWrapper = styled.div`
           left: 0;
           z-index: 1;
           pointer-events: none;
-          border: 1px solid transparent;
+          border: 1px solid ${theme.colorBorder};
         }
 
         &:hover:after {
