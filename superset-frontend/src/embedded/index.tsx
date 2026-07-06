@@ -288,7 +288,7 @@ window.addEventListener('message', function embeddedPageInitializer(event) {
 
     Switchboard.defineMethod(
       'setThemeMode',
-      (payload: { mode: 'default' | 'dark' | 'system' }) => {
+      (payload: { mode: 'default' | 'dark' | 'colorful' | 'system' }) => {
         const { mode } = payload;
         log('Received setThemeMode request:', mode);
 
@@ -298,6 +298,7 @@ window.addEventListener('message', function embeddedPageInitializer(event) {
           const themeModeMap: Record<string, ThemeMode> = {
             default: ThemeMode.DEFAULT,
             dark: ThemeMode.DARK,
+            colorful: ThemeMode.COLORFUL,
             system: ThemeMode.SYSTEM,
           };
 

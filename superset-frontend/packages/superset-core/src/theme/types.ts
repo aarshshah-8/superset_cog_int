@@ -51,11 +51,13 @@ export enum ThemeAlgorithm {
  * It can be one of the following:
  * - DEFAULT: Light theme
  * - DARK: Dark theme
+ * - COLORFUL: Vibrant, colorful theme built on top of the light theme
  * - SYSTEM: System theme (auto-detects based on system settings)
  */
 export enum ThemeMode {
   DEFAULT = 'default',
   DARK = 'dark',
+  COLORFUL = 'colorful',
   SYSTEM = 'system',
 }
 

@@ -97,7 +97,7 @@ export type ObserveDataMaskCallbackFn = (
     nativeFiltersChanged: boolean;
   },
 ) => void;
-export type ThemeMode = "default" | "dark" | "system";
+export type ThemeMode = "default" | "dark" | "colorful" | "system";
 
 /**
  * Callback to resolve permalink URLs.

@@ -145,6 +145,43 @@ describe('useThemeMenuItems', () => {
     expect(mockSet).toHaveBeenCalledWith(ThemeMode.DARK);
   });
 
+  test('renders Colorful theme option', async () => {
+    renderThemeMenu();
+
+    await userEvent.hover(await screen.findByRole('menuitem'));
+    const menu = await findMenuWithText('Colorful');
+
+    expect(within(menu).getByText('Colorful')).toBeInTheDocument();
+  });
+
+  test('calls setThemeMode with COLORFUL when Colorful is clicked', async () => {
+    const mockSet = jest.fn();
+    renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });
+
+    await userEvent.hover(await screen.findByRole('menuitem'));
+    const menu = await findMenuWithText('Colorful');
+    await userEvent.click(within(menu).getByText('Colorful'));
+
+    expect(mockSet).toHaveBeenCalledWith(ThemeMode.COLORFUL);
+  });
+
+  test('renders bg-colors icon for Colorful theme option', async () => {
+    renderThemeMenu();
+
+    await userEvent.hover(await screen.findByRole('menuitem'));
+    const menu = await findMenuWithText('Colorful');
+    const colorfulOption = within(menu).getByText('Colorful').closest('li');
+
+    expect(
+      within(colorfulOption!).getByTestId('bg-colors'),
+    ).toBeInTheDocument();
+  });
+
+  test('displays bg-colors icon for COLORFUL theme', () => {
+    renderThemeMenu({ ...defaultProps, themeMode: ThemeMode.COLORFUL });
+    expect(screen.getByTestId('bg-colors')).toBeInTheDocument();
+  });
+
   test('calls setThemeMode with SYSTEM when Match system is clicked', async () => {
     const mockSet = jest.fn();
     renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });

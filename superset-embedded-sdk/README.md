@@ -57,7 +57,7 @@ embedDashboard({
     urlParams: {
       foo: "value1",
       bar: "value2",
-      // themeMode: 'dark', // set the initial theme: 'dark' | 'system' | 'default' (default: 'default')
+      // themeMode: 'dark', // set the initial theme: 'dark' | 'colorful' | 'system' | 'default' (default: 'default')
       // ...
     },
   },
@@ -169,7 +169,7 @@ embedDashboard({
   fetchGuestToken: () => fetchGuestTokenFromBackend(),
   dashboardUiConfig: {
     urlParams: {
-      themeMode: "dark", // 'dark' | 'system' | 'default' (default: 'default')
+      themeMode: "dark", // 'dark' | 'colorful' | 'system' | 'default' (default: 'default')
     },
   },
 });
@@ -181,6 +181,7 @@ The supported values are:
 | --------- | --------------------------------------------------------- |
 | `default` | Light theme (Superset default)                            |
 | `dark`    | Dark theme                                                |
+| `colorful`| Vibrant, colorful light theme                             |
 | `system`  | Follows the user's OS preference (`prefers-color-scheme`) |
 
 The theme can also be changed at runtime via `embeddedDashboard.setThemeMode(mode)`.

@@ -30,7 +30,11 @@ import type {
   CommonBootstrapData,
 } from 'src/types/bootstrapTypes';
 import getBootstrapData from 'src/utils/getBootstrapData';
-import { LocalStorageAdapter, ThemeController } from '../ThemeController';
+import {
+  COLORFUL_THEME_CONFIG,
+  LocalStorageAdapter,
+  ThemeController,
+} from '../ThemeController';
 
 jest.mock('../../utils/getBootstrapData');
 const mockGetBootstrapData = getBootstrapData as jest.MockedFunction<
@@ -681,6 +685,72 @@ test('ThemeController handles color tokens correctly in theme switching', () => 
 
   expect(lastCall.token.colorBgBase).toBe('#141118');
   expect(lastCall.token.colorTextBase).toBe('#fdc7c7');
+});
+
+// Colorful mode tests
+// Theme.fromConfig is mocked globally, so we point its toSerializedConfig at
+// the colorful config to emulate merging colorful tokens onto the base theme.
+const mockColorfulMerge = () =>
+  mockThemeFromConfig.mockReturnValue({
+    ...mockThemeObject,
+    toSerializedConfig: () => COLORFUL_THEME_CONFIG,
+  });
+
+test('COLORFUL_THEME_CONFIG is a light theme with vibrant tokens', () => {
+  expect(COLORFUL_THEME_CONFIG.token?.colorPrimary).toBe('#c838a0');
+  expect(COLORFUL_THEME_CONFIG.algorithm).toBe(ThemeAlgorithm.DEFAULT);
+});
+
+test('setThemeMode applies the built-in colorful theme', () => {
+  const controller = createController();
+
+  mockColorfulMerge();
+  jest.clearAllMocks();
+  controller.setThemeMode(ThemeMode.COLORFUL);
+
+  expect(controller.getCurrentMode()).toBe(ThemeMode.COLORFUL);
+
+  const lastCall =
+    mockSetConfig.mock.calls[mockSetConfig.mock.calls.length - 1][0];
+
+  // Colorful tokens are applied
+  expect(lastCall.token.colorPrimary).toBe('#c838a0');
+  expect(lastCall.token.colorBgBase).toBe('#fff7fb');
+  // Colorful is a light theme, so it uses the default (light) algorithm
+  expect(lastCall.algorithm).toBe(antdThemeImport.defaultAlgorithm);
+});
+
+test('colorful mode resolves to a light theme', () => {
+  const controller = createController();
+
+  mockColorfulMerge();
+  controller.setThemeMode(ThemeMode.COLORFUL);
+
+  expect(controller.getCurrentModeResolved()).toBe('light');
+});
+
+test('colorful mode is persisted to storage', () => {
+  const controller = createController();
+
+  mockColorfulMerge();
+  jest.clearAllMocks();
+  controller.setThemeMode(ThemeMode.COLORFUL);
+
+  expect(mockLocalStorage.setItem).toHaveBeenCalledWith(
+    'superset-theme-mode',
+    ThemeMode.COLORFUL,
+  );
+});
+
+test('colorful mode is restored from saved storage', () => {
+  mockColorfulMerge();
+  mockLocalStorage.getItem.mockImplementation((key: string) =>
+    key === 'superset-theme-mode' ? ThemeMode.COLORFUL : null,
+  );
+
+  const controller = createController();
+
+  expect(controller.getCurrentMode()).toBe(ThemeMode.COLORFUL);
 });
 
 // Algorithm Combinations tests
